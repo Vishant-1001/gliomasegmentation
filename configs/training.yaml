@@ -1,0 +1,60 @@
+# Training, Loss, Checkpointing & GPU Budget Configuration
+
+seed: 42
+deterministic: false         # Set true for strict cuDNN determinism (slight speed cost), benchmark=true when false
+
+# Loss Configuration
+# Balanced Multiclass Cross-Entropy + Multiclass Soft Dice + Optional Subregion (WT/TC/ET) Dice
+loss:
+  name: "combined_ce_dice"   # Options: "combined_ce_dice" | "dice" | "generalized_dice" | "focal_dice" | "tversky_ce"
+  ce_weight: 1.0
+  dice_weight: 1.0
+  region_dice_weight: 0.5    # Auxiliary direct optimization on nested regions (WT, TC, ET) aligned with competition metric
+  # Mild ET-aware class weighting: [BG, NCR/NET, ED, ET] — conservative 1.25x on ET (avoid unvalidated extreme weights)
+  class_weights: [0.5, 1.0, 1.0, 1.25]
+  include_background_in_dice: false
+  smooth_nr: 1.0e-5
+  smooth_dr: 1.0e-5
+  deep_supervision_weights: [1.0, 0.5, 0.25]  # Full res, 1/2 res, 1/4 res
+  focal_gamma: 2.0
+  tversky_alpha: 0.3         # FP penalty weight
+  tversky_beta: 0.7          # FN penalty weight
+
+# Optimizer
+optimizer:
+  name: "adamw"
+  lr: 3.0e-4
+  weight_decay: 1.0e-4
+  betas: [0.9, 0.999]
+  eps: 1.0e-8
+
+# Learning Rate Scheduler
+scheduler:
+  name: "warmup_cosine"      # Options: "warmup_cosine" | "cosine" | "none"
+  warmup_epochs: 5
+  min_lr: 1.0e-6
+
+# Training Loop & Mixed Precision
+training:
+  epochs: 80                 # Designed to fit comfortably inside 9 T4 GPU-hours (~4-5 min/epoch with 2 patches/vol)
+  grad_accum_steps: 2        # Effective batch size = batch_size (2) * grad_accum_steps (2) = 4 patches
+  use_amp: true              # FP16 mixed precision for ~2x speedup & ~45% VRAM savings on T4 Tensor Cores
+  grad_clip_norm: 1.0        # Prevents gradient spikes from empty/small-ET patches
+  use_ema: true              # Exponential Moving Average of weights (zero extra VRAM if stored/updated cleanly, stabilizes val)
+  ema_decay: 0.995
+  val_interval_epochs: 5     # Full 3D sliding-window validation is expensive; run every 5 epochs + final epochs
+  early_stopping_patience: 25  # Measured in epochs (disabled if null or <= 0)
+
+# Checkpointing & Recovery
+checkpoint:
+  dir: "outputs/checkpoints"
+  save_every_epoch: true     # Always update latest.pt for Kaggle session interruption recovery
+  selection_metric: "competition_score_85"  # Select best.pt using exact 85-point competition segmentation score
+
+# Strict 9.0 T4 GPU-Hour Budget Accounting
+budget:
+  max_t4_gpu_hours: 9.0
+  soft_warning_hours: 7.5    # Emit high-visibility warning
+  auto_stop_hours: 8.5       # Gracefully checkpoint & stop training before hitting 9.0h hard cap (leaves 0.5h for test inference)
+  count_all_allocated_gpus: true  # Multiplies wall-clock hours by torch.cuda.device_count() (e.g., 2x T4 = 2 GPU-hrs per wall hr)
+  ledger_path: "outputs/logs/experiment_ledger.jsonl"

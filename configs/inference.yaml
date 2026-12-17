@@ -1,0 +1,41 @@
+# Volumetric Inference, Post-Processing & Submission Packaging Configuration
+
+sliding_window:
+  patch_size: [128, 128, 128]  # [D, H, W] matching training patch dimensions
+  overlap: 0.5                 # 50% overlap along each spatial dimension
+  sw_batch_size: 2             # Number of sliding-window patches evaluated simultaneously on GPU
+  blend_mode: "gaussian"       # Options: "gaussian" (suppresses patch boundary stitching artifacts) | "constant"
+  sigma_scale: 0.125           # Standard deviation scale of 3D Gaussian importance window
+  use_amp: true
+  tta_flips: []                # Optional flip axes e.g. [[0], [1], [2]] — disabled by default to conserve T4 GPU budget
+
+# Configurable Post-Processing
+# IMPORTANT: All destructive operations are OFF by default until validated on the 69-patient validation split,
+# because true glioma satellite lesions can be small and removing them hurts Lesion-Wise Sensitivity (10 pts).
+postprocessing:
+  enabled: false
+
+  # 1. Class-specific probability thresholds (null uses standard argmax over [BG, NCR, ED, ET])
+  et_prob_threshold: null      # e.g., 0.35 to boost recall or 0.55 to suppress noisy ET voxels
+
+  # 2. ET dust replacement: if total ET volume in a patient is below threshold_mm3, reclassify ET voxels to NCR (label 1)
+  # rather than background, preserving TC and WT while avoiding catastrophic false-positive ET penalty (25 pts when GT ET is empty).
+  replace_tiny_et_with_ncr: false
+  min_et_volume_mm3: 15.0
+
+  # 3. Disconnected WT component filtering (False-Positive Volume control — 10 pts)
+  # Only removes isolated predicted WT components smaller than min_wt_component_mm3 AND below mean probability threshold.
+  remove_small_wt_components: false
+  min_wt_component_mm3: 50.0
+  min_wt_component_prob: 0.60
+  connectivity: 26             # 3D connectivity (6, 18, or 26)
+
+# Submission Export & Verification
+submission:
+  checkpoint_path: "outputs/checkpoints/best.pt"
+  predictions_dir: "outputs/predictions"
+  zip_path: "outputs/submission.zip"
+  expected_test_count: 115
+  expected_shape: [240, 240, 155]
+  output_dtype: "uint8"
+  verify_zip_integrity: true

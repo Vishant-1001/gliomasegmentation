@@ -1,0 +1,96 @@
+# Data Pipeline, Geometry, Preprocessing & Augmentation Configuration
+
+# Dynamic Kaggle / Local Dataset Discovery
+dataset_root: null           # If null, auto-discovered from /kaggle/input/* or CLI override
+train_dir_name: "train"
+test_dir_name: "test_inputs"
+train_manifest_name: "train_manifest.csv"
+test_ids_name: "test_case_ids.csv"
+readme_name: "README.md"
+
+# Expected Dataset Counts & Geometry (verified during dataset audit)
+expected_train_cases: 457
+expected_test_cases: 115
+expected_shape: [240, 240, 155]  # Canonical NIfTI array shape (H/X, W/Y, D/Z) before tensor axis permutation
+
+# Explicit Modality Ordering (maps directly to input channels 0, 1, 2, 3)
+modalities: ["t1", "t1ce", "t2", "flair"]
+
+# Flexible Filename Pattern Discovery (resolved against actual dataset files in audit)
+# Supports standard BraTS conventions (t1/t1n, t1ce/t1c, t2/t2w, flair/t2f, seg/mask)
+modality_aliases:
+  t1: ["t1", "t1n", "T1", "T1n"]
+  t1ce: ["t1ce", "t1c", "t1gd", "T1ce", "T1c", "T1CE"]
+  t2: ["t2", "t2w", "T2", "T2w"]
+  flair: ["flair", "t2f", "t2_flair", "t2-flair", "FLAIR", "T2-FLAIR"]
+mask_aliases: ["seg", "mask", "segmentation", "label", "labels", "truth"]
+
+# Label Encoding Verification & Mapping
+# Official competition encoding: 0=Background, 1=NCR/NET, 2=Edema, 3=Enhancing Tumour
+# Note: Historical BraTS datasets sometimes encode ET as 4. If raw_label_map is {0:0, 1:1, 2:2, 3:3},
+# any unexpected label (such as 4) raises an explicit audit error unless explicitly mapped after README inspection.
+expected_labels: [0, 1, 2, 3]
+raw_label_map:
+  0: 0
+  1: 1
+  2: 2
+  3: 3
+
+# Axis Convention:
+# NIfTI array loaded as (X, Y, Z) = (240, 240, 155) is explicitly transposed to (D, H, W) = (Z, X, Y) = (155, 240, 240)
+# so PyTorch 3D tensors have shape (B, C, D, H, W) = (B, 4, 155, 240, 240), and inverted back to (X, Y, Z) on export.
+spatial_axis_order: "DHW_from_XYZ"
+
+# Spatial Resampling Policy (only triggered if a volume deviates from expected geometry and allow_resampling=true)
+allow_resampling: false
+target_spacing: null         # Keep native physical spacing unless explicitly set
+
+# Intensity Preprocessing (identical between training and inference)
+preprocessing:
+  nonzero_mask: true         # Compute statistics strictly over non-zero foreground voxels per modality
+  percentile_clip: [0.5, 99.5]  # Clip extreme MRI intensity outliers within foreground mask (null to disable)
+  normalize_mode: "zscore"   # Per-modality foreground z-score normalization
+  keep_background_zero: true # Re-zero outside the non-zero brain mask after normalization
+  eps: 1.0e-6
+
+# Patch Sampling Strategy
+patch_size: [128, 128, 128]  # [D, H, W] — divisible by 16 (2^4 encoder stages), captures strong 3D context in 16GB T4
+patches_per_volume: 2        # Number of patches extracted per volume load to amortize NIfTI disk I/O
+foreground_prob: 0.67        # Probability of centering patch on tumour foreground vs random brain foreground
+et_focus_prob: 0.35          # Conditional probability (given tumour patch) of centering specifically on ET (label 3) if present
+
+# Patient-Level Validation Split
+validation:
+  val_fraction: 0.151        # 69 / 457 ~= 0.151 -> 388 train, 69 val patients
+  target_val_count: 69
+  seed: 42
+  stratify_by_et_and_wt: true
+  split_file: "outputs/splits/patient_split_seed42.json"
+
+# DataLoader & Memory Controls
+dataloader:
+  batch_size: 2              # 2 patches of 128x128x128 in FP16 easily fits < 7.5 GB VRAM on 16GB T4
+  num_workers: 2             # Kaggle typically provides 2-4 CPU cores
+  pin_memory: true
+  prefetch_factor: 2
+  persistent_workers: false
+  max_cached_volumes: 0      # 0 = strict on-demand loading (no RAM bloat). Set >0 only if measured free RAM permits.
+
+# Configurable 3D Data Augmentation (all switchable; applied identically to 4 modalities + spatial to mask)
+augmentation:
+  enabled: true
+  flip_prob: 0.5             # Random anatomical axis flips across D, H, W
+  flip_axes: [0, 1, 2]
+  rotate90_prob: 0.3         # Exact 90-degree axial (H-W plane) rotations (avoids interpolation blurring)
+  small_rotation_prob: 0.2   # Continuous small 3D/axial rotation in degrees
+  max_rotation_deg: 10.0
+  scale_prob: 0.2            # Mild isotropic zoom [0.9, 1.1]
+  scale_range: [0.9, 1.1]
+  intensity_scale_prob: 0.3  # Multiplicative brightness scaling per modality [0.9, 1.1]
+  intensity_scale_range: [0.9, 1.1]
+  intensity_shift_prob: 0.3  # Additive intensity shift per modality [-0.1, 0.1] std units
+  intensity_shift_range: [-0.1, 0.1]
+  gamma_prob: 0.2            # Mild contrast gamma transform on foreground
+  gamma_range: [0.85, 1.15]
+  gaussian_noise_prob: 0.2   # Mild additive Gaussian noise
+  gaussian_noise_std: 0.03

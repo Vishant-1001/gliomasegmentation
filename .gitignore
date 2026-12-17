@@ -1,0 +1,51 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Pytest & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local artifacts, outputs, checkpoints, datasets (NEVER commit MRI data or model weights)
+competition_dataset/
+/data/
+raw_data/
+outputs/
+checkpoints/
+runs/
+submissions/
+*.nii
+*.nii.gz
+*.pt
+*.pth
+*.ckpt
+*.zip
+
+# Audit & validation runtime artifacts
+dataset_audit.json
+dataset_integrity_report.md
+patient_statistics.csv
+class_distribution.csv
+validation_results.csv
+validation_scorecard.json
+validation_report.md
+experiment_ledger.jsonl
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+kaggle_kernel/
+kaggle_output/
+final_submission/
