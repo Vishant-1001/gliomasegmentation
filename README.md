@@ -81,3 +81,48 @@ python scripts/train.py
 3. **Model Generalization Performance — UNEXECUTED BY DESIGN**: Zero full training has been run and zero performance numbers have been fabricated; actual patient-level validation scores (`validation_scorecard.json`) will be established when you manually launch **Section 12** on Kaggle.
 
 See [`docs/training_guide.md`](docs/training_guide.md) for the complete 12-step Kaggle execution checklist.
+
+---
+
+## Final Round 2 Result (actual run)
+
+| | |
+|---|---|
+| Model | `SegResUNet3D`, 10.6M parameters, random init, no pretrained weights |
+| Training | 36 epochs, seed 42, one Tesla T4 (Kaggle), 280.8 min (4.68 GPU-hours) |
+| Validation (69 held-out patients) | **74.06 / 85** - WT 17.91/20, TC 17.48/20, ET 21.95/25, lesion sensitivity 7.51/10, FP control 9.20/10 |
+| Weights, logs, test predictions | Kaggle Dataset `vishant1001/p2p-r2-model-outputs` (weights are not stored in git) |
+| Notebook that produced them | Kaggle Notebook `vishant1001/p2p-r2-full` |
+
+Validation numbers come from our own patient-level split, not the hidden test set.
+
+### Environment
+
+Python 3.11+ with `requirements.txt` (PyTorch, nibabel, numpy, scipy, pandas, pyyaml, scikit-image). A CUDA GPU is recommended (a 16 GB T4 is enough); CPU works but is very slow.
+
+```bash
+pip install -r requirements.txt
+```
+
+### Run inference on a folder of cases with the trained weights
+
+Download `best_model.pth` from the Kaggle Dataset above. Arrange your cases like the competition data: `DATA/test_inputs/<case_id>/<case_id>_{t1n,t1c,t2w,t2f}.nii[.gz]` plus `DATA/test_case_ids.csv` (one `case_id` column) and an empty `DATA/train/` folder (needed for dataset-root discovery). Then:
+
+```bash
+python scripts/predict.py --config-dir configs --dataset-root DATA --checkpoint best_model.pth --zip-path predictions.zip
+```
+
+This writes one `<case_id>.nii.gz` per case (240x240x155, labels 0-3, input affine preserved), verifies them and packs `predictions.zip`. Set `submission.expected_test_count` in `configs/inference.yaml` to your number of cases if it is not 115.
+
+### Reproduce the training run
+
+Competition data must be laid out as `DATA/train/<case_id>/...`, `DATA/test_inputs/...`, `DATA/train_manifest.csv`, `DATA/test_case_ids.csv`. Files delivered as a folder named like a file (e.g. `R2-0564_t1c.nii/xxx.nii`) must first be flattened to `<case_id>_t1c.nii`; `scripts/kaggle_pipeline_template.py` shows how.
+
+```bash
+python scripts/audit_data.py --dataset-root DATA --output-dir outputs/audit      # audit + patient split (seed 42)
+python scripts/train.py --dataset-root DATA --output-dir outputs --confirm-train  # 36 epochs: set training.epochs in configs/training.yaml
+python scripts/validate.py --dataset-root DATA --checkpoint outputs/checkpoints/best.pt --output-dir outputs/final_validation
+python scripts/predict.py --dataset-root DATA --checkpoint outputs/checkpoints/best.pt
+```
+
+The exact settings of the reported run: `training.epochs: 36`, `val_interval_epochs: 6`, `early_stopping_patience: 0`, `augmentation.small_rotation_prob: 0`, `augmentation.scale_prob: 0`, `dataloader.num_workers: 4`; `scripts/build_kaggle_kernel.py --mode full --epochs 36 --val-interval 6 --train-budget-hours 7.0` regenerates the Kaggle script with these overrides. Setting `GLIOMA_CACHE_DIR=/some/dir` enables the float16 preprocessed cache used in that run. Training took about 6.2 minutes per epoch on a T4.
